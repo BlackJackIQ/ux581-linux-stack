@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = systemd
+Target = gdm
+
+[Action]
+Description = UX581GV: проверка дрейфа полных override-юнитов /etc/systemd/system/...
+When = PostTransaction
+Exec = /bin/sh -c 'for u in gdm.service graphical.target systemd-backlight@.service systemd-boot-random-seed.service systemd-journal-flush.service systemd-tmpfiles-setup.service systemd-vconsole-setup.service tmp.mount; do [ -f "/etc/systemd/system/$u" ] && [ -f "/usr/lib/systemd/system/$u" ] && echo "=== drift check: $u ===" && diff -u "/usr/lib/systemd/system/$u" "/etc/systemd/system/$u" | grep -E "^[+-](ExecStart|ExecStop|Type|After|Before|Wants|Requires|Environment|User|Condition|StateDirectory|RuntimeDirectory|Capability|SystemCall|Protect|ReadWrite|Listen)" || true; done'

@@ -1,0 +1,14 @@
+*.pkg.tar.*
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.sig
+*.asc
+*.log
+*.perf.data
+*.afdo
+propeller_*_profile.txt
+src/
+pkg/
+build/
+makepkg-build/
