@@ -1,3 +1,4 @@
-# UX581GV: restore saved OLED, ScreenPad & keyboard backlight before upowerd / mutter observe the device
-ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="intel_backlight|asus_screenpad", RUN+="/usr/local/bin/ux581-early backlight restore-one %k"
+# UX581GV: restore saved OLED, ScreenPad & keyboard backlight once per boot before upowerd / mutter observe the device
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="intel_backlight", RUN+="/usr/local/bin/ux581-early backlight restore-one %k"
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="asus_screenpad", RUN+="/usr/local/bin/ux581-early backlight restore-one %k"
 ACTION=="add", SUBSYSTEM=="leds", KERNEL=="asus::kbd_backlight", RUN+="/usr/local/bin/ux581-early backlight restore-one %k"
