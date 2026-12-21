@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = systemd
+Target = systemd-libs
+Target = systemd-sysvcompat
+
+[Action]
+Description = UX581GV: проверка статуса кастомного облегчённого systemd...
+When = PostTransaction
+Exec = /bin/sh -c 'for p in systemd systemd-libs systemd-sysvcompat; do v=$(pacman -Q "$p" 2>/dev/null | awk "{print \$2}"); case "$v" in ""|*.10) ;; *) echo "  -> $p ($v) обновлён стоком Arch; пересобери кастомный systemd из ~/src/ux581-systemd/systemd/";; esac; done; exit 0'
