@@ -1,6 +1,10 @@
 # ux581-linux-stack
 
-Bespoke Arch Linux low-level OS stack for **ASUS ZenBook Pro Duo UX581GV** (i7-9750H, UHD 630 + RTX 2060 Mobile 80W, Samsung PM981 NVMe, Intel AX200, direct UEFI EFISTUB):
+[![CI](https://github.com/BlackJackIQ/ux581-linux-stack/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackJackIQ/ux581-linux-stack/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/BlackJackIQ/ux581-linux-stack)](https://github.com/BlackJackIQ/ux581-linux-stack/releases)
+[![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
+
+Bespoke Arch Linux low-level OS stack for **ASUS ZenBook Pro Duo UX581GV** (i7-9750H, UHD 630 + RTX 2060 Mobile 80W, Samsung PM981 NVMe, Intel AX200, direct UEFI EFISTUB). See [CHANGELOG.md](CHANGELOG.md) for release history:
 
 1. **Custom Linux 7.4+ Kernel Pipeline (`kernel/`):**
    - Based on CachyOS Linux 7.4 + **BORE** scheduler, `PREEMPT_LAZY`, `HZ=300`, `NO_HZ_IDLE`, `KERNEL_LZ4`, `BBRv3`, `TEO`, `PCIEASPM_PERFORMANCE`, uncompressed modules, embedded `intel-ucode`, `Clang ThinLTO + AutoFDO + Propeller`, and optional `--rust` (`CONFIG_RUST=y` compiled cleanly on `rustc 1.103.0-nightly` / `LLVM 23.1.8` + `Clang 23.1.7 ThinLTO`).
