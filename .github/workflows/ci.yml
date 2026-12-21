@@ -13,7 +13,7 @@ jobs:
   scripts-and-configs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Bash syntax check (bash -n)
         run: |
           for f in kernel/*.sh userspace/*.sh; do
