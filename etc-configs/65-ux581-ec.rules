@@ -1,2 +1,2 @@
 # ASUS UX581GV Rust EC GPU-fan misc device (root-only; open() also enforces CAP_SYS_ADMIN)
-KERNEL=="ux581-ec", MODE="0600", OWNER="root", GROUP="root"
+SUBSYSTEM=="misc", KERNEL=="ux581-ec", MODE="0600", OWNER="root", GROUP="root"
