@@ -1,0 +1,17 @@
+[Unit]
+Description=UX581GV Save Backlight Levels on Shutdown
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/ux581-early
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/local/bin/ux581-early shutdown
+TimeoutSec=10s
+
+[Install]
+WantedBy=sysinit.target
