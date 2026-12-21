@@ -8,7 +8,8 @@
 # Extra flags:
 #   --config-only  -> patch PKGBUILD, run makepkg -o (extract + prepare), verify .config, no build/install
 #   --rc           -> use linux-cachyos-rc (7.4-rcN) instead of stable linux-cachyos (7.3.x profiles are stale there)
-#   --rust         -> enable CONFIG_RUST=y (Rust-for-Linux kernel modules, disables mimalloc LD_PRELOAD for rustc)
+#   --rust         -> enable CONFIG_RUST=y (default: enabled for ux581_ec_rs.ko; disables mimalloc LD_PRELOAD for rustc)
+#   --no-rust      -> disable CONFIG_RUST=y
 #   --no-pull      -> do not git pull CachyOS upstream
 set -euo pipefail
 unset LD_PRELOAD
@@ -25,7 +26,7 @@ PROP_DIR=""
 PREP_PROPELLER="no"
 SYNC_UPSTREAM="yes"
 CONFIG_ONLY="no"
-ENABLE_RUST="no"
+ENABLE_RUST="yes"
 BRANCH="linux-cachyos"
 
 while [[ $# -gt 0 ]]; do
@@ -36,11 +37,16 @@ while [[ $# -gt 0 ]]; do
     --propeller) [[ $# -ge 3 ]] || { echo "--propeller requires <afdo> <prop_dir>" >&2; exit 2; }; MODE="propeller"; AUTOFDO_FILE="$2"; PROP_DIR="$3"; shift 3 ;;
     --no-pull) SYNC_UPSTREAM="no"; shift ;;
     --config-only) CONFIG_ONLY="yes"; shift ;;
-    --rust) ENABLE_RUST="yes"; export RUSTUP_TOOLCHAIN="nightly"; shift ;;
+    --rust) ENABLE_RUST="yes"; shift ;;
+    --no-rust) ENABLE_RUST="no"; shift ;;
     --rc) BRANCH="linux-cachyos-rc"; shift ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
   esac
 done
+
+if [[ "$ENABLE_RUST" == "yes" ]]; then
+  export RUSTUP_TOOLCHAIN="nightly"
+fi
 
 # Refresh module DB with any newly loaded modules while keeping existing safety entries
 {
@@ -166,7 +172,7 @@ s = _sub1(
 s = _sub1(
     s,
     r"^pkgdesc='[^']*'",
-    'pkgdesc="ASUS UX581GV Bespoke Kernel ${_major}.${_minor} (BORE + Clang ThinLTO + Skylake Native + O3 + BBRv3 + Zero-Overhead + AutoFDO + Propeller)"',
+    'pkgdesc="ASUS UX581GV Bespoke Kernel ${_major}.${_minor} (BORE + Clang ThinLTO + Coffee Lake-H Native + O3 + BBRv3 + Zero-Overhead + AutoFDO + Propeller)"',
     'pkgdesc',
 )
 # Strip provides/replaces for linux-cachyos-* in BOTH _package() and _package-headers() while keeping clang/llvm/lld depends
@@ -181,21 +187,41 @@ s = _re.sub(
 )
 
 hook = '''    ### UX581GV Sparta Zero-Overhead Bespoke Performance & Hardware Safety Overrides
-    if [[ -f drivers/hid/hid-input.c ]] && ! grep -q "0x29a1" drivers/hid/hid-input.c; then
-        echo "Applying UX581GV ELAN HID_BATTERY_QUIRK_IGNORE patch (04F3:29A1, 04F3:29B6)..."
+    if [[ -f drivers/hid/hid-input.c && -f drivers/hid/hid-ids.h ]] && ! grep -q "I2C_DEVICE_ID_ASUS_UX581GV_SCREENPAD" drivers/hid/hid-ids.h; then
+        echo "Applying UX581GV ELAN HID_BATTERY_QUIRK_IGNORE patch (04F3:29A1 ELAN9009, 04F3:29B6 ELAN9008)..."
         python3 - <<'PYHID'
 import pathlib
-p = pathlib.Path("drivers/hid/hid-input.c")
-s = p.read_text()
-needle = "\\t{ HID_I2C_DEVICE(USB_VENDOR_ID_ELAN, HID_ANY_ID), HID_BATTERY_QUIRK_DYNAMIC },"
-assert needle in s, "ELAN HID_ANY_ID anchor missing in drivers/hid/hid-input.c"
-add = (
-    "\\t{ HID_I2C_DEVICE(USB_VENDOR_ID_ELAN, 0x29a1),\\n"
+
+ids_path = pathlib.Path("drivers/hid/hid-ids.h")
+ids_s = ids_path.read_text()
+ids_anchor = "#define I2C_DEVICE_ID_SURFACE_PRO_12IN  0x4376\\n"
+if ids_anchor not in ids_s:
+    ids_anchor = "#define USB_VENDOR_ID_ELAN\\t\\t0x04f3\\n"
+assert ids_anchor in ids_s, "USB_VENDOR_ID_ELAN anchor missing in drivers/hid/hid-ids.h"
+ids_add = (
+    "#define I2C_DEVICE_ID_ASUS_UX581GV_SCREENPAD\\t0x29a1\\n"
+    "#define I2C_DEVICE_ID_ASUS_UX581GV_TOUCHSCREEN\\t0x29b6\\n"
+)
+ids_path.write_text(ids_s.replace(ids_anchor, ids_anchor + ids_add, 1))
+
+inp_path = pathlib.Path("drivers/hid/hid-input.c")
+inp_s = inp_path.read_text()
+comment_anchor = (
+    "\\t/*\\n"
+    "\\t * Elan HID touchscreens seem to all report a non present battery,\\n"
+    "\\t * set HID_BATTERY_QUIRK_IGNORE for all Elan I2C and USB HID devices.\\n"
+    "\\t */\\n"
+)
+fallback_anchor = "\\t{ HID_I2C_DEVICE(USB_VENDOR_ID_ELAN, HID_ANY_ID), HID_BATTERY_QUIRK_DYNAMIC },"
+anchor = comment_anchor if comment_anchor in inp_s else fallback_anchor
+assert anchor in inp_s, "ELAN HID_ANY_ID anchor missing in drivers/hid/hid-input.c"
+inp_add = (
+    "\\t{ HID_I2C_DEVICE(USB_VENDOR_ID_ELAN, I2C_DEVICE_ID_ASUS_UX581GV_SCREENPAD),\\n"
     "\\t  HID_BATTERY_QUIRK_IGNORE },\\n"
-    "\\t{ HID_I2C_DEVICE(USB_VENDOR_ID_ELAN, 0x29b6),\\n"
+    "\\t{ HID_I2C_DEVICE(USB_VENDOR_ID_ELAN, I2C_DEVICE_ID_ASUS_UX581GV_TOUCHSCREEN),\\n"
     "\\t  HID_BATTERY_QUIRK_IGNORE },\\n"
 )
-p.write_text(s.replace(needle, add + needle, 1))
+inp_path.write_text(inp_s.replace(anchor, inp_add + anchor, 1))
 PYHID
     fi
     if [[ -f scripts/Makefile.autofdo ]] && ! grep -q "sample-profile-use-profi" scripts/Makefile.autofdo; then

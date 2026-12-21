@@ -253,7 +253,7 @@ record_lbr_with_workload() {
   trap 'sudo sysctl -q kernel.kptr_restrict="'"$old_kptr"'"' EXIT
   sudo sysctl -q kernel.kptr_restrict=0
 
-  echo "=== Starting Intel Skylake LBR kernel recording (-N --no-buildid-cache -j any,k -c 2000003) ==="
+  echo "=== Starting Intel Coffee Lake-H LBR kernel recording (-N --no-buildid-cache -j any,k -c 2000003) ==="
   sudo perf record -a -N --no-buildid-cache -j any,k -e br_inst_retired.near_taken:k -c 2000003 -o "$out_data" -- bash -c "
     $(declare -f run_full_kernel_workload)
     run_full_kernel_workload '$extra_secs'
@@ -265,9 +265,19 @@ record_lbr_with_workload() {
 }
 
 cmd_kernel_autofdo() {
-  local extra_secs="0" rc_flag=()
+  local extra_secs="0" kbuild_flags=()
   for a in "$@"; do
-    if [[ "$a" == "--rc" ]]; then rc_flag=(--rc); elif [[ "$a" =~ ^[0-9]+$ ]]; then extra_secs="$a"; fi
+    case "$a" in
+      --rc|--rust|--no-rust) kbuild_flags+=("$a") ;;
+      *)
+        if [[ "$a" =~ ^[0-9]+$ ]]; then
+          extra_secs="$a"
+        else
+          echo "ERROR: unknown kernel-autofdo flag: $a" >&2
+          exit 2
+        fi
+        ;;
+    esac
   done
   local raw="$PROF_DIR/autofdo.perf.data"
   record_lbr_with_workload "$extra_secs" "$raw"
@@ -283,14 +293,24 @@ cmd_kernel_autofdo() {
   mv -f "$PROF_DIR/.branch.tmp" "$PROF_DIR/.branch"
   ls -lh "$PROF_DIR/ux581gv.afdo"
   echo "=== Building Pass 2B: AutoFDO + Propeller-ready linux-ux581gv ==="
-  "$KBUILD" --autofdo "$PROF_DIR/ux581gv.afdo" --prep-propeller --no-pull "${rc_flag[@]}"
+  "$KBUILD" --autofdo "$PROF_DIR/ux581gv.afdo" --prep-propeller --no-pull "${kbuild_flags[@]}"
   echo "Pass 2B complete! Reboot into the AutoFDO kernel, then run 'ux581-optimize kernel-propeller' for the final Propeller pass."
 }
 
 cmd_kernel_propeller() {
-  local extra_secs="0" rc_flag=()
+  local extra_secs="0" kbuild_flags=()
   for a in "$@"; do
-    if [[ "$a" == "--rc" ]]; then rc_flag=(--rc); elif [[ "$a" =~ ^[0-9]+$ ]]; then extra_secs="$a"; fi
+    case "$a" in
+      --rc|--rust|--no-rust) kbuild_flags+=("$a") ;;
+      *)
+        if [[ "$a" =~ ^[0-9]+$ ]]; then
+          extra_secs="$a"
+        else
+          echo "ERROR: unknown kernel-propeller flag: $a" >&2
+          exit 2
+        fi
+        ;;
+    esac
   done
   [[ -f "$PROF_DIR/ux581gv.afdo" ]] || { echo "Run 'ux581-optimize kernel-autofdo' first!" >&2; exit 1; }
   local raw="$PROF_DIR/propeller.perf.data"
@@ -310,7 +330,7 @@ cmd_kernel_propeller() {
   mv -f "$PROF_DIR/.branch.tmp" "$PROF_DIR/.branch"
   ls -lh "$PROF_DIR/propeller_cc_profile.txt" "$PROF_DIR/propeller_ld_profile.txt"
   echo "=== Building FINAL Pass 2C: AutoFDO + Propeller + ThinLTO linux-ux581gv ==="
-  "$KBUILD" --propeller "$PROF_DIR/ux581gv.afdo" "$PROF_DIR" --no-pull "${rc_flag[@]}"
+  "$KBUILD" --propeller "$PROF_DIR/ux581gv.afdo" "$PROF_DIR" --no-pull "${kbuild_flags[@]}"
   echo "FINAL AutoFDO + Propeller kernel installed and -dbg removed! Reboot to activate."
 }
 
@@ -326,5 +346,5 @@ case "${1:-status}" in
     echo "ERROR: /usr/local/bin/ux581-optimize not found; legacy bash implementation is disabled for safety." >&2
     exit 1
     ;;
-  *) echo "Usage: ux581-optimize {status|kernel-prep [--rc]|kernel-autofdo [extra_s] [--rc]|kernel-propeller [extra_s] [--rc]|kernel-build [--rc]|hot [pkgs]|bolt [secs]|ux581-rs|stress [secs]|trim-once|update}" >&2; exit 1 ;;
+  *) echo "Usage: ux581-optimize {status|kernel-prep [--rc|--rust|--no-rust]|kernel-autofdo [extra_s] [--rc|--rust|--no-rust]|kernel-propeller [extra_s] [--rc|--rust|--no-rust]|kernel-build [--rc|--rust|--no-rust]|hot [pkgs]|bolt [secs]|ux581-rs|stress [secs]|trim-once|update}" >&2; exit 1 ;;
 esac
