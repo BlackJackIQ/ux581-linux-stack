@@ -588,6 +588,19 @@ sudo pacman -U --noconfirm "${PKGS_TO_INST[@]}"
 if [[ "$BUILD_DBG" == "no" ]] && pacman -Qq linux-ux581gv-dbg &>/dev/null; then
   sudo pacman -Rns --noconfirm linux-ux581gv-dbg
 fi
+if [[ "$ENABLE_RUST" == "yes" && -f "$HOME/src/ux581-ec-rs/Makefile" ]]; then
+  KREL="${KVER}-ux581gv"
+  if [[ -d "/lib/modules/${KREL}/build" ]]; then
+    echo "=== Rebuilding out-of-tree Rust EC driver ux581_ec_rs.ko for ${KREL} ==="
+    (
+      cd "$HOME/src/ux581-ec-rs"
+      env -u LD_PRELOAD RUSTUP_TOOLCHAIN=nightly make LLVM=1 KDIR="/lib/modules/${KREL}/build" clean >/dev/null 2>&1 || true
+      env -u LD_PRELOAD RUSTUP_TOOLCHAIN=nightly make LLVM=1 KDIR="/lib/modules/${KREL}/build"
+      sudo install -Dm644 ux581_ec_rs.ko "/lib/modules/${KREL}/updates/ux581_ec_rs.ko"
+      sudo depmod -a "$KREL"
+    )
+  fi
+fi
 rm -f "$PKGDEST"/linux-ux581gv-*.pkg.tar.zst linux-ux581gv-*.pkg.tar.zst
 
 ROOT_UUID="$(findmnt -n -o UUID /)"
