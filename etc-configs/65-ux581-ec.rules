@@ -1,0 +1,2 @@
+# ASUS UX581GV safe Rust EC GPU-fan misc device (read-only for users, writes gated by CAP_SYS_ADMIN)
+KERNEL=="ux581-ec", MODE="0644", OWNER="root", GROUP="root"

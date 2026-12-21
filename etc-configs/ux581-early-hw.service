@@ -1,0 +1,12 @@
+[Unit]
+Description=UX581GV Native Rust RFKill Policy & Backlight Restore/Save
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ux581-early hw-boot
+ExecStop=/usr/local/bin/ux581-early shutdown
+TimeoutSec=15s
