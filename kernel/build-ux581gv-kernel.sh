@@ -8,6 +8,7 @@
 # Extra flags:
 #   --config-only  -> patch PKGBUILD, run makepkg -o (extract + prepare), verify .config, no build/install
 #   --rc           -> use linux-cachyos-rc (7.4-rcN) instead of stable linux-cachyos (7.3.x profiles are stale there)
+#   --rust         -> enable CONFIG_RUST=y (Rust-for-Linux kernel modules, disables mimalloc LD_PRELOAD for rustc)
 #   --no-pull      -> do not git pull CachyOS upstream
 set -euo pipefail
 unset LD_PRELOAD
@@ -24,6 +25,7 @@ PROP_DIR=""
 PREP_PROPELLER="no"
 SYNC_UPSTREAM="yes"
 CONFIG_ONLY="no"
+ENABLE_RUST="no"
 BRANCH="linux-cachyos"
 
 while [[ $# -gt 0 ]]; do
@@ -34,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --propeller) [[ $# -ge 3 ]] || { echo "--propeller requires <afdo> <prop_dir>" >&2; exit 2; }; MODE="propeller"; AUTOFDO_FILE="$2"; PROP_DIR="$3"; shift 3 ;;
     --no-pull) SYNC_UPSTREAM="no"; shift ;;
     --config-only) CONFIG_ONLY="yes"; shift ;;
+    --rust) ENABLE_RUST="yes"; export RUSTUP_TOOLCHAIN="nightly"; shift ;;
     --rc) BRANCH="linux-cachyos-rc"; shift ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
   esac
@@ -93,10 +96,10 @@ case "$MODE" in
     ;;
 esac
 
-python3 - "$KDIR/PKGBUILD" "$MODDB" "$AUTOFDO_ON" "$AUTOFDO_NAME" "$PROPELLER_ON" "$PROPELLER_PROFILES" "$BUILD_DBG" <<'PY'
+python3 - "$KDIR/PKGBUILD" "$MODDB" "$AUTOFDO_ON" "$AUTOFDO_NAME" "$PROPELLER_ON" "$PROPELLER_PROFILES" "$BUILD_DBG" "$ENABLE_RUST" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
-moddb, afdo_on, afdo_name, prop_on, prop_prof, build_dbg = sys.argv[2:8]
+moddb, afdo_on, afdo_name, prop_on, prop_prof, build_dbg, enable_rust = sys.argv[2:9]
 s = p.read_text()
 
 repls = [
@@ -375,14 +378,24 @@ hook = hook.replace(
     '__UX581_DEBUG_INFO_LINE__',
     'scripts/config -d DEBUG_INFO_DWARF5 -e DEBUG_INFO_NONE' if build_dbg == 'no' else '# -dbg mode: keep DWARF5 for LBR profiling',
 )
+if enable_rust == 'yes':
+    assert ' -d RUST \\' in hook, 'Missing -d RUST toggle in hook'
+    hook = hook.replace(' -d RUST \\', ' -e RUST \\', 1)
+    hook = hook.replace('-d SERIAL_DEV_BUS ', '', 1)
 assert '    ### Rewrite configuration' in s, 'Missing ### Rewrite configuration anchor in PKGBUILD'
 s = s.replace('    ### Rewrite configuration', hook, 1)
 assert 'UX581GV Sparta' in s, 'Sparta config hook injection failed!'
+if enable_rust == 'yes' and 'if compgen -G "rust/*.rmeta" 1>/dev/null; then' in s:
+    s = s.replace(
+        '    if compgen -G "rust/*.rmeta" 1>/dev/null; then\n        install -Dt "$builddir/rust" -m644 rust/*.rmeta\n    fi',
+        '    if compgen -G "rust/*.rmeta" 1>/dev/null; then\n        install -Dt "$builddir/rust" -m644 rust/*.rmeta\n    fi\n    [ -f rust/Makefile ] && install -Dt "$builddir/rust" -m644 rust/Makefile || true\n    [ -f rust/target.json ] && install -Dt "$builddir/rust" -m644 rust/target.json || true\n    if compgen -G "rust/exports_*" 1>/dev/null; then\n        install -Dt "$builddir/rust" -m644 rust/exports_*\n    fi',
+        1,
+    )
 _ko_zstd = "find \"$pkgdir\" -name '*.ko' -exec zstd --rm -19 -T0 {} +"
 if _ko_zstd in s:
     s = s.replace(_ko_zstd, ": # UX581GV: extramodules stay uncompressed (faster finit_module)")
 assert _ko_zstd not in s, 'extramodules zstd step still present'
-if "\nbuild() {\n" in s and "libmimalloc.so" not in s:
+if enable_rust != 'yes' and "\nbuild() {\n" in s and "libmimalloc.so" not in s:
     s = s.replace(
         "\nbuild() {\n",
         '\nbuild() {\n    if [[ -r /usr/lib/libmimalloc.so ]]; then _ux581_prev_ld="${LD_PRELOAD-}"; export LD_PRELOAD="/usr/lib/libmimalloc.so${_ux581_prev_ld:+:$_ux581_prev_ld}"; trap \'if [[ -n "${_ux581_prev_ld:-}" ]]; then export LD_PRELOAD="$_ux581_prev_ld"; else unset LD_PRELOAD; fi; trap - RETURN\' RETURN; fi\n',

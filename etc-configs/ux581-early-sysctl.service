@@ -1,0 +1,16 @@
+[Unit]
+Description=UX581GV Native Rust Early Sysctl Loader
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=systemd-modules-load.service
+Before=sysinit.target shutdown.target
+ConditionPathIsReadWrite=/proc/sys/net/
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ux581-early sysctl
+TimeoutSec=15s
+
+[Install]
+WantedBy=sysinit.target

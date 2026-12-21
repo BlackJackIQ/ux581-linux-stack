@@ -3,15 +3,15 @@
 Bespoke Arch Linux low-level OS stack for **ASUS ZenBook Pro Duo UX581GV** (i7-9750H, UHD 630 + RTX 2060 Mobile 80W, Samsung PM981 NVMe, Intel AX200, direct UEFI EFISTUB):
 
 1. **Custom Linux 7.4+ Kernel Pipeline (`kernel/`):**
-   - Based on CachyOS Linux 7.4 + **BORE** scheduler, `PREEMPT_LAZY`, `HZ=300`, `NO_HZ_IDLE`, `KERNEL_LZ4`, `BBRv3`, `TEO`, `PCIEASPM_PERFORMANCE`, uncompressed modules, embedded `intel-ucode`, and `Clang ThinLTO + AutoFDO + Propeller`.
-   - Trims ~92% of unused kernel symbols (`1239 =y / 156 =m`, `8.9 MiB` `vmlinuz` `1 extent`) with automated `.config` verification (`829` symbols, `0` mismatches via `--config-only`) and `.MTREE` `root:root` validation.
+   - Based on CachyOS Linux 7.4 + **BORE** scheduler, `PREEMPT_LAZY`, `HZ=300`, `NO_HZ_IDLE`, `KERNEL_LZ4`, `BBRv3`, `TEO`, `PCIEASPM_PERFORMANCE`, uncompressed modules, embedded `intel-ucode`, `Clang ThinLTO + AutoFDO + Propeller`, and optional `--rust` (`CONFIG_RUST=y` compiled cleanly on `rustc 1.103.0-nightly` / `LLVM 23.1.8` + `Clang 23.1.7 ThinLTO`).
+   - Trims ~92% of unused kernel symbols (`1246 =y / 157 =m` with `CONFIG_RUST=y`, `1239 =y / 156 =m` without) with automated `.config` verification (`828` symbols, `0` mismatches via `--config-only`) and `.MTREE` `root:root` validation.
    - Includes a custom C patch for `drivers/hid/hid-input.c` adding `HID_BATTERY_QUIRK_IGNORE` for dual ELAN I2C touchscreens (`04F3:29A1`, `04F3:29B6`) — verified live in `upower` to eliminate both phantom `0%` stylus batteries.
    - Paired with the 6-stage automated LBR training harness (`ux581-optimize`) in [`BlackJackIQ/ux581-rs`](https://github.com/BlackJackIQ/ux581-rs) covering NVMe `O_DIRECT`/ext4 `fast_commit`, BORE bursty+heavy scheduling, BBRv3+FQ TCP/UDP/AF_UNIX, UHD 630 VA-API + RTX 2060 NVENC, PipeWire DSP, and `/dev/ntsync`.
 
-2. **Trimmed Native `systemd 262.3` (`systemd/`):**
+2. **Trimmed Native `systemd 262.3-2.10` (`systemd/`):**
    - Arch `core/systemd` PKGBUILD tailored for desktop UX581GV (`-O3 -march=native -flto=auto`, `lz4` default compression, Quad9 DoT + disabled mDNS/LLMNR baked in).
-   - Removes unused server/container/crypto daemons (`networkd`, `timesyncd`, `homed`, `machined`, `portabled`, `nspawn`, `vmspawn`, `importd`, `sysupdate`, `repart`, `oomd`, `pstore`, `binfmt`, `hibernate`, `tpm2`, `fido2`, `libcryptsetup`, `apparmor`, `audit`, `bpf-framework`, `tests`, `man`).
-   - Reduces `systemd` package from **`2010` → `861` files (`-57%`)** and **`40.99` → `30.81 MiB`**, cutting 7 unused early-boot generators while preserving `systemd-userdbd` (GDM 51), `systemd-resolved`, `systemd-coredump`, `hwdb`, and `systemd-boot` EFI fallback. Combined with `linux-ux581gv 7.4.0-1` AutoFDO+Propeller, live userspace boot to `graphical.target` dropped from **`523 ms` → `342 ms` (`-34.6%`)** with `0` failed units.
+   - Removes unused server/container/crypto daemons (`networkd`, `timesyncd`, `homed`, `machined`, `portabled`, `nspawn`, `vmspawn`, `importd`, `sysupdate`, `repart`, `oomd`, `pstore`, `binfmt`, `hibernate`, `tpm2`, `fido2`, `libcryptsetup`, `apparmor`, `audit`, `bpf-framework`, `tests`, `man`) **plus** `coredump`, `backlight`, and `rfkill` (now replaced by native Rust `ux581-coredump` & `ux581-early` in `ux581-rs v1.1.0`).
+   - Reduces `systemd` package from **`2010` → `838` files (`-58.3%`)** and **`40.99` → `30.58 MiB`**, cutting 7 unused early-boot generators while preserving `systemd-userdbd` (GDM 51), `systemd-resolved`, `hwdb`, and `systemd-boot` EFI fallback. Combined with `linux-ux581gv 7.4.0-1` AutoFDO+Propeller, live userspace boot to `graphical.target` dropped from **`523 ms` → `342 ms` (`-34.6%`)** with `0` failed units.
 
 3. **69-Package Native `-O3 -march=native` + PGO + LLVM BOLT Userspace Builder (`userspace/`):**
    - `rebuild-hot.sh`: builds 69 hot userspace packages directly in RAM `/tmp` (including **10** 2-pass GCC PGO targets — `mesa`, `gtk4`, `gjs`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `zstd`, `zlib-ng`, `pcre2` — and **4** Rust nightly `build-std` Fat-LTO PGO tools: `ripgrep`, `jaq`, `sudo-rs`, `paru`).
@@ -27,7 +27,9 @@ This repository is engineered specifically for the **ASUS UX581GV** (Coffee Lake
 
 ## Related Repositories
 
-- [`BlackJackIQ/ux581-rs`](https://github.com/BlackJackIQ/ux581-rs) — Rust runtime, diagnostics, PGO+BOLT build orchestrator (`ux581-optimize`).
+- [`BlackJackIQ/ux581-rs`](https://github.com/BlackJackIQ/ux581-rs) — Rust runtime (`ux581-coredump`, `ux581-early`), diagnostics, PGO+BOLT build orchestrator (`ux581-optimize`).
+- [`BlackJackIQ/ux581-ec-rs`](https://github.com/BlackJackIQ/ux581-ec-rs) — Native Rust-for-Linux 7.4 kernel driver (`/dev/ux581-ec`) replacing `acpi_call-dkms`.
+- [`BlackJackIQ/ux581-efi`](https://github.com/BlackJackIQ/ux581-efi) — Minimal 10 KB `no_std` Rust UEFI fallback bootloader (`EFI_LOAD_FILE2_PROTOCOL`).
 - [`BlackJackIQ/ux581-gnome-shell-51`](https://github.com/BlackJackIQ/ux581-gnome-shell-51) — 7 GNOME Shell 51 ESM extensions and 4-stage PipeWire LV2 speaker DSP chain.
 
 ## License
