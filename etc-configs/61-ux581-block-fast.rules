@@ -1,0 +1,3 @@
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme[0-9]*n[0-9]*", ENV{DEVTYPE}=="disk", ATTR{queue/add_random}="0", ATTR{queue/iostats}="0", ATTR{queue/nomerges}="2", ATTR{queue/nr_requests}="128"
+# Order matters on Linux 7.3+: writing queue/iostats triggers queue_limits_commit_update() which resets read_ahead_kb to 256
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="zram[0-9]*", ATTR{queue/iostats}="0", TEST=="queue/read_ahead_kb", ATTR{queue/read_ahead_kb}="0"

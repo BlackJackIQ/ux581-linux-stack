@@ -1,0 +1,9 @@
+# Удаляем мёртвые USB-C/I2C функции RTX 2060 (чтобы не было таймаутов шины)
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x0c0330", ATTR{remove}="1"
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x0c8000", ATTR{remove}="1"
+# Держим RTX 2060 в стабильном P8 без D3cold (убирает хард-локи nvidia-open 620.73 + Linux 7.3)
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x030000", TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x030200", TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x040300", TEST=="power/control", ATTR{power/control}="on"
+# Перекрываем сброс power/control в auto со стороны snd_hda_intel (vga_switcheroo)
+ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="0000:01:00.1", RUN+="/bin/sh -c 'echo on > /sys/bus/pci/devices/0000:01:00.1/power/control'"
