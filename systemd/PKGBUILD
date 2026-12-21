@@ -16,7 +16,7 @@ pkgname=('systemd'
 # way or another. We use proper version for pacman here (no dash for rc
 # release!), and change in source array below.
 pkgver=262.3
-pkgrel=2.10
+pkgrel=3.10
 arch=('x86_64')
 license=('LGPL-2.1-or-later')
 url='https://www.github.com/systemd/systemd'
@@ -239,9 +239,57 @@ build() {
     -Dsbat-distro-url="https://archlinux.org/packages/core/x86_64/${pkgname}/"
   )
 
-  arch-meson "${_systemd_src_dir}" build "${_meson_options[@]}" $MESON_EXTRA_CONFIGURE_OPTIONS
+  export CFLAGS="${CFLAGS} -fprofile-correction -Wno-missing-profile"
+  export CXXFLAGS="${CXXFLAGS} -fprofile-correction -Wno-missing-profile"
 
+  # Pass 1: GCC PGO instrumentation (systemd-boot EFI keeps b_pgo=off via src/boot/meson.build)
+  arch-meson "${_systemd_src_dir}" build "${_meson_options[@]}" -Db_pgo=generate $MESON_EXTRA_CONFIGURE_OPTIONS
   meson compile -C build
+
+  # Train Pass 1 binaries directly in build/ without touching live PID 1
+  local _pgo_lib="$PWD/build/src/shared:$PWD/build"
+  LD_LIBRARY_PATH="$_pgo_lib" ./build/systemctl --version
+  for _i in 1 2 3; do
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd --test --system --unit=graphical.target >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd --test --system --unit=multi-user.target >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd --test --user --unit=default.target >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemctl list-units --all --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemctl list-unit-files --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemctl show systemd-journald.service systemd-resolved.service >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemctl --user list-units --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-analyze >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-analyze blame --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-analyze critical-chain --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-analyze plot >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-analyze verify --man=no /etc/systemd/system/ux581-early-sysctl.service >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/journalctl -b 0 -n 500 --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/journalctl -b 0 -o json -n 200 --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/journalctl --list-boots --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/udevadm info --export-db >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/udevadm test-builtin net_id /sys/class/net/wlo1 >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/udevadm verify /usr/lib/udev/rules.d/ /etc/udev/rules.d/ >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/resolvectl status --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/resolvectl statistics >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/loginctl list-sessions --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/busctl list --no-pager >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/bootctl --version >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-tmpfiles --cat-config >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-sysusers --cat-config >/dev/null 2>&1 || true
+    LD_LIBRARY_PATH="$_pgo_lib" ./build/systemd-hwdb query 'usb:v04F3p29A1' >/dev/null 2>&1 || true
+  done
+
+  local _gcda_count
+  _gcda_count="$(find build -name '*.gcda' | wc -l)"
+  echo "==> [ux581-pgo] Collected ${_gcda_count} .gcda profile files"
+  if (( _gcda_count < 50 )); then
+    echo "ERROR: PGO training generated too few .gcda files (${_gcda_count} < 50)" >&2
+    return 1
+  fi
+
+  # Pass 2: Rebuild with collected GCC PGO profiles
+  meson configure build -Db_pgo=use
+  meson compile -C build
+  find build -name '*.gcda' -delete
 }
 
 check() {
