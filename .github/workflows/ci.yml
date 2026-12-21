@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scripts-and-configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bash syntax check (bash -n)
+        run: |
+          for f in kernel/*.sh userspace/*.sh; do
+            echo "Checking $f"
+            bash -n "$f"
+          done
+      - name: ShellCheck (error severity)
+        run: shellcheck -S error kernel/*.sh userspace/*.sh
+      - name: Validate systemd units, udev rules, pacman hooks, and patches
+        run: |
+          python3 - <<'PY'
+          import configparser, pathlib
+          root = pathlib.Path("etc-configs")
+          for unit in sorted(root.glob("*.service")) + [root / "10-wave1.conf"]:
+              cp = configparser.ConfigParser(interpolation=None, strict=False)
+              cp.read(unit, encoding="utf-8")
+              assert "Service" in cp, f"missing [Service] in {unit}"
+          for hook in sorted(root.glob("*.hook")):
+              cp = configparser.ConfigParser(interpolation=None, strict=False)
+              cp.read(hook, encoding="utf-8")
+              assert "Trigger" in cp and "Action" in cp, f"invalid pacman hook {hook}"
+          rules = list(root.glob("*.rules"))
+          assert rules, "no udev rules found"
+          for r in rules:
+              text = r.read_text(encoding="utf-8")
+              assert "==" in text or "=" in text, f"empty udev rule {r}"
+          print(f"Validated {len(list(root.glob('*.service')))} services, {len(list(root.glob('*.hook')))} hooks, {len(rules)} udev rules")
+          PY
+          for p in userspace/patches/*.patch systemd/*.patch; do
+            echo "Checking patch $p"
+            git apply --stat "$p" >/dev/null
+          done
