@@ -624,3 +624,31 @@ diff -ruN MangoHud-clean/src/overlay.cpp MangoHud-patched/src/overlay.cpp
     if (is_blacklisted())
        return;
  
+diff -ruN MangoHud-clean/src/gpu.cpp MangoHud-patched/src/gpu.cpp
+--- MangoHud-clean/src/gpu.cpp	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/gpu.cpp	2026-12-22 05:17:48.490213072 +0000
+@@ -1,6 +1,7 @@
+ #include "gpu.h"
+ #include "file_utils.h"
+ #include "hud_elements.h"
++#include <algorithm>
+ 
+ namespace fs = ghc::filesystem;
+ 
+@@ -95,6 +96,16 @@
+         }
+     }
+ 
++    std::stable_sort(available_gpus.begin(), available_gpus.end(),
++        [](const std::shared_ptr<GPU>& a, const std::shared_ptr<GPU>& b) {
++            auto rank = [](const std::shared_ptr<GPU>& g) {
++                return (g && (g->driver == "i915" || g->driver == "xe")) ? 0 : 1;
++            };
++            int ra = rank(a), rb = rank(b);
++            if (ra != rb) return ra < rb;
++            return a && b && a->pci_dev < b->pci_dev;
++        });
++
+     if (total_active < 2)
+         return;
+ 

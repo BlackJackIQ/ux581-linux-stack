@@ -1,0 +1,654 @@
+diff -ruN MangoHud-clean/src/gpu_fdinfo.cpp MangoHud-patched/src/gpu_fdinfo.cpp
+--- MangoHud-clean/src/gpu_fdinfo.cpp	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/gpu_fdinfo.cpp	2026-11-30 19:05:11.950382034 +0000
+@@ -1,4 +1,10 @@
+ #include "gpu_fdinfo.h"
++#include <algorithm>
++#include <cctype>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <dirent.h>
+ 
+ #ifndef TEST_ONLY
+ #include "hud_elements.h"
+@@ -398,6 +404,149 @@
+     return std::round(result);
+ }
+ 
++
++static bool ux581_read_u64(const std::string& path, uint64_t& out) {
++    std::ifstream f(path);
++    if (!f.is_open()) return false;
++    return static_cast<bool>(f >> out);
++}
++
++static unsigned long long ux581_parse_kib(const char *line) {
++    const char *p = std::strchr(line, ':');
++    if (!p) return 0;
++    p++;
++    while (*p == ' ' || *p == '\t') p++;
++    char *end = nullptr;
++    unsigned long long val = std::strtoull(p, &end, 10);
++    if (!end || end == p) return 0;
++    while (*end == ' ' || *end == '\t') end++;
++    if (std::strncmp(end, "GiB", 3) == 0) return val * 1024ULL * 1024ULL;
++    if (std::strncmp(end, "MiB", 3) == 0) return val * 1024ULL;
++    if (std::strncmp(end, "KiB", 3) == 0) return val;
++    return val / 1024ULL;
++}
++
++static bool ux581_is_digits(const char *s) {
++    if (!*s) return false;
++    for (; *s; s++) if (!std::isdigit(static_cast<unsigned char>(*s))) return false;
++    return true;
++}
++
++void GPU_fdinfo::init_i915_ux581(const std::string& drm_card_dir) {
++    std::string rc6 = drm_card_dir + "/gt/gt0/rc6_residency_ms";
++    if (fs::exists(rc6))
++        i915_rc6_path = rc6;
++    for (int i = 0; i < 8; i++) {
++        std::string base = "/sys/class/powercap/intel-rapl:0:" + std::to_string(i);
++        std::ifstream nf(base + "/name");
++        std::string name;
++        if (nf.is_open() && std::getline(nf, name) && name.rfind("uncore", 0) == 0) {
++            std::string ep = base + "/energy_uj";
++            if (fs::exists(ep)) {
++                rapl_uncore_path = ep;
++                break;
++            }
++        }
++    }
++}
++
++int GPU_fdinfo::get_i915_rc6_load() {
++    uint64_t rc6_now = 0;
++    uint64_t ms_now = os_time_get_nano() / 1'000'000;
++    if (ux581_read_u64(i915_rc6_path, rc6_now)) {
++        if (i915_prev_rc6_ms > 0 && ms_now > i915_prev_rc6_ms && rc6_now >= i915_prev_rc6) {
++            uint64_t dt = ms_now - i915_prev_rc6_ms;
++            uint64_t d_rc6 = std::min(rc6_now - i915_prev_rc6, dt);
++            int pct = static_cast<int>((100ULL * (dt - d_rc6)) / dt);
++            i915_last_load = std::max(0, std::min(100, pct));
++        }
++        i915_prev_rc6 = rc6_now;
++        i915_prev_rc6_ms = ms_now;
++    }
++    return i915_last_load;
++}
++
++float GPU_fdinfo::get_i915_rapl_power() {
++    uint64_t uj_now = 0;
++    uint64_t ms_now = os_time_get_nano() / 1'000'000;
++    if (ux581_read_u64(rapl_uncore_path, uj_now)) {
++        if (rapl_prev_ms > 0 && ms_now > rapl_prev_ms && uj_now >= rapl_prev_uj) {
++            uint64_t dt = ms_now - rapl_prev_ms;
++            i915_last_power = static_cast<float>(uj_now - rapl_prev_uj) / (static_cast<float>(dt) * 1000.0f);
++        }
++        rapl_prev_uj = uj_now;
++        rapl_prev_ms = ms_now;
++    }
++    return i915_last_power;
++}
++
++float GPU_fdinfo::get_i915_sys_mem() {
++    uint64_t ms_now = os_time_get_nano() / 1'000'000;
++    if (i915_mem_last_ms > 0 && (ms_now - i915_mem_last_ms) < 1500ULL)
++        return i915_cached_mem_gib;
++
++    struct { unsigned long pid; unsigned long long cid; } seen[512];
++    int n_seen = 0;
++    unsigned long long tot_res_kib = 0, tot_shr_kib = 0;
++
++    DIR *proc = opendir("/proc");
++    if (proc) {
++        struct dirent *pe;
++        while ((pe = readdir(proc)) != nullptr) {
++            if (!ux581_is_digits(pe->d_name) || std::strlen(pe->d_name) > 12) continue;
++            unsigned long pid_v = std::strtoul(pe->d_name, nullptr, 10);
++            char fd_dir[96];
++            std::snprintf(fd_dir, sizeof(fd_dir), "/proc/%lu/fdinfo", pid_v);
++            DIR *fdd = opendir(fd_dir);
++            if (!fdd) continue;
++            struct dirent *fe;
++            while ((fe = readdir(fdd)) != nullptr) {
++                if (!ux581_is_digits(fe->d_name) || std::strlen(fe->d_name) > 12) continue;
++                char fp[384];
++                std::snprintf(fp, sizeof(fp), "%s/%s", fd_dir, fe->d_name);
++                FILE *ff = std::fopen(fp, "r");
++                if (!ff) continue;
++                char line[256];
++                bool is_i915 = false, has_cid = false;
++                unsigned long long cid = 0, res_k = 0, shr_k = 0;
++                while (std::fgets(line, sizeof(line), ff)) {
++                    if (std::strncmp(line, "drm-driver:", 11) == 0) {
++                        if (std::strstr(line + 11, "i915")) is_i915 = true;
++                        else break;
++                    } else if (std::strncmp(line, "drm-client-id:", 14) == 0) {
++                        cid = std::strtoull(line + 14, nullptr, 10);
++                        has_cid = true;
++                    } else if (std::strncmp(line, "drm-resident-system0:", 21) == 0) {
++                        res_k = ux581_parse_kib(line);
++                    } else if (std::strncmp(line, "drm-shared-system0:", 19) == 0) {
++                        shr_k = ux581_parse_kib(line);
++                    }
++                }
++                std::fclose(ff);
++                if (!is_i915 || (!res_k && !shr_k)) continue;
++                bool dup = false;
++                if (has_cid) {
++                    for (int i = 0; i < n_seen; i++) {
++                        if (seen[i].pid == pid_v && seen[i].cid == cid) { dup = true; break; }
++                    }
++                    if (!dup && n_seen < 512) seen[n_seen++] = {pid_v, cid};
++                }
++                if (!dup) {
++                    tot_res_kib += res_k;
++                    tot_shr_kib += shr_k;
++                }
++            }
++            closedir(fdd);
++        }
++        closedir(proc);
++    }
++
++    unsigned long long adj = (tot_res_kib > tot_shr_kib / 2) ? (tot_res_kib - tot_shr_kib / 2) : tot_res_kib;
++    i915_mem_last_ms = ms_now;
++    i915_cached_mem_gib = (adj > 0) ? (static_cast<float>(adj) / (1024.0f * 1024.0f)) : get_memory_used();
++    return i915_cached_mem_gib;
++}
++
+ void GPU_fdinfo::find_i915_gt_dir()
+ {
+     std::string device = "/sys/bus/pci/devices/" + pci_dev + "/drm";
+@@ -418,6 +567,8 @@
+     if (!gpu_clock_stream.good())
+         SPDLOG_WARN("Intel i915 gt dir: failed to open {}", device);
+ 
++    init_i915_ux581(device);
++
+     // Assuming gt0 since all recent GPUs have the RCS engine on gt0,
+     // and latest GPUs need Xe anyway
+     auto throttle_folder = device + "/gt/gt0/throttle_";
+@@ -425,7 +576,7 @@
+ 
+     throttle_status_stream.open(throttle_status_path);
+     if (!throttle_status_stream.good()) {
+-       SPDLOG_WARN("Intel i915 gt dir: failed to open {}", throttle_status_path);
++       SPDLOG_DEBUG("Intel i915 gt dir: failed to open {}", throttle_status_path);
+     } else {
+         load_xe_i915_throttle_reasons(throttle_folder,
+                                       intel_throttle_power,
+@@ -728,10 +879,16 @@
+         gather_fdinfo_data();
+         get_current_hwmon_readings();
+ 
+-        metrics.load = get_gpu_load();
+-        metrics.proc_vram_used = get_memory_used();
+-
+-        metrics.powerUsage = get_power_usage();
++        if (module == "i915") {
++            metrics.load = !i915_rc6_path.empty() ? get_i915_rc6_load() : get_gpu_load();
++            metrics.proc_vram_used = get_memory_used();
++            metrics.sys_vram_used = get_i915_sys_mem();
++            metrics.powerUsage = !rapl_uncore_path.empty() ? get_i915_rapl_power() : get_power_usage();
++        } else {
++            metrics.load = get_gpu_load();
++            metrics.proc_vram_used = get_memory_used();
++            metrics.powerUsage = get_power_usage();
++        }
+         metrics.powerLimit = static_cast<float>(hwmon_sensors["power_limit"].val) / 1'000'000;
+ 
+         metrics.CoreClock = get_gpu_clock();
+diff -ruN MangoHud-clean/src/gpu_fdinfo.h MangoHud-patched/src/gpu_fdinfo.h
+--- MangoHud-clean/src/gpu_fdinfo.h	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/gpu_fdinfo.h	2026-11-30 19:05:11.950137316 +0000
+@@ -115,6 +115,21 @@
+         std::vector<std::string> throttle_reasons,
+         std::vector<std::ifstream> &throttle_reason_streams);
+ 
++    std::string i915_rc6_path;
++    uint64_t i915_prev_rc6 = 0;
++    uint64_t i915_prev_rc6_ms = 0;
++    int i915_last_load = 0;
++    std::string rapl_uncore_path;
++    uint64_t rapl_prev_uj = 0;
++    uint64_t rapl_prev_ms = 0;
++    float i915_last_power = 0.0f;
++    uint64_t i915_mem_last_ms = 0;
++    float i915_cached_mem_gib = 0.0f;
++    void init_i915_ux581(const std::string& drm_card_dir);
++    int get_i915_rc6_load();
++    float get_i915_rapl_power();
++    float get_i915_sys_mem();
++
+     std::map<std::string, std::ifstream> kgsl_streams;
+     void init_kgsl();
+     int get_kgsl_load();
+diff -ruN MangoHud-clean/src/hud_elements.cpp MangoHud-patched/src/hud_elements.cpp
+--- MangoHud-clean/src/hud_elements.cpp	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/hud_elements.cpp	2026-11-30 19:05:11.953210224 +0000
+@@ -281,9 +281,14 @@
+     }
+ }
+ 
++bool ux581_hide_igpu = false;
++float ux581_col5_right_x = 0.0f;
++
+ void HudElements::gpu_stats(){
+     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats] && gpus){
+         for (auto& gpu : gpus->selected_gpus()) {
++            if (ux581_hide_igpu && gpu->driver == "i915")
++                continue;
+             ImguiNextColumnFirstItem();
+             HUDElements.TextColored(HUDElements.colors.gpu, "%s", gpu->gpu_text().c_str());
+ 
+@@ -313,7 +318,9 @@
+ 
+             if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp]){
+                 ImguiNextColumnOrNewRow();
+-                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
++                if (gpu->driver == "i915" && gpu->metrics.temp == 0)
++                    right_aligned_text(text_color, HUDElements.ralign_width, "%s", "--");
++                else if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
+                     right_aligned_text(text_color, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(gpu->metrics.temp));
+                 else
+                     right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.temp);
+@@ -412,6 +419,16 @@
+                 HUDElements.TextColored(HUDElements.colors.text, "mV");
+                 ImGui::PopFont();
+             }
++            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_vram] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && HUDElements.params->table_columns == 6) {
++                ImguiNextColumnOrNewRow();
++                float vram_val = gpu->is_apu() ? (gpu->metrics.sys_vram_used + gpu->metrics.gtt_used) : gpu->metrics.sys_vram_used;
++                right_aligned_text(HUDElements.colors.vram, HUDElements.ralign_width, "%.1f", vram_val);
++                ImGui::SameLine(0, 1.0f);
++                ImGui::PushFont(HUDElements.sw_stats->font_small);
++                ux581_col5_right_x = std::max(ux581_col5_right_x, ImGui::GetCursorPosX() + ImGui::CalcTextSize("GB").x);
++                HUDElements.TextColored(HUDElements.colors.vram, "GB");
++                ImGui::PopFont();
++            }
+             if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
+                 ImGui::TableNextRow();
+         }
+@@ -507,6 +524,16 @@
+             HUDElements.TextColored(HUDElements.colors.text, efficiency_unit);
+             ImGui::PopFont();
+         }
++
++        if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && HUDElements.params->table_columns == 6) {
++            ImguiNextColumnOrNewRow();
++            right_aligned_text(HUDElements.colors.ram, HUDElements.ralign_width, "%.1f", memused);
++            ImGui::SameLine(0, 1.0f);
++            ImGui::PushFont(HUDElements.sw_stats->font_small);
++            ux581_col5_right_x = std::max(ux581_col5_right_x, ImGui::GetCursorPosX() + ImGui::CalcTextSize("GB").x);
++            HUDElements.TextColored(HUDElements.colors.ram, "GB");
++            ImGui::PopFont();
++        }
+     }
+ }
+ 
+@@ -631,6 +658,8 @@
+ }
+ 
+ void HudElements::vram(){
++    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_vram] && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && HUDElements.params->table_columns == 6)
++        return;
+     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_vram] && gpus){
+         size_t i = 0;
+         if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats]){
+@@ -655,7 +684,7 @@
+                 if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
+                     ImGui::SameLine(0,1.0f);
+                     ImGui::PushFont(HUDElements.sw_stats->font_small);
+-                    HUDElements.TextColored(HUDElements.colors.text, "GiB");
++                    HUDElements.TextColored(HUDElements.colors.text, "GB");
+                     ImGui::PopFont();
+                 }
+ 
+@@ -716,7 +745,7 @@
+         if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]) {
+             ImGui::SameLine(0, 1.0f);
+             ImGui::PushFont(HUDElements.sw_stats->font_small);
+-            HUDElements.TextColored(HUDElements.colors.text, "GiB");
++            HUDElements.TextColored(HUDElements.colors.text, "GB");
+             ImGui::PopFont();
+         }
+ 
+@@ -752,6 +781,8 @@
+ 
+ void HudElements::ram(){
+ #ifdef __linux__
++    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram] && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_cpu_stats] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && HUDElements.params->table_columns == 6)
++        return;
+     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram] ||
+         HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp]) {
+         ImguiNextColumnFirstItem();
+@@ -764,7 +795,7 @@
+         if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
+             ImGui::SameLine(0, 1.0f);
+             ImGui::PushFont(HUDElements.sw_stats->font_small);
+-            HUDElements.TextColored(HUDElements.colors.text, "GiB");
++            HUDElements.TextColored(HUDElements.colors.text, "GB");
+             ImGui::PopFont();
+         }
+     }
+@@ -774,7 +805,7 @@
+         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", swapused);
+         ImGui::SameLine(0, 1.0f);
+         ImGui::PushFont(HUDElements.sw_stats->font_small);
+-        HUDElements.TextColored(HUDElements.colors.text, "GiB");
++        HUDElements.TextColored(HUDElements.colors.text, "GB");
+         ImGui::PopFont();
+     }
+ 
+@@ -971,17 +1002,38 @@
+ }
+ 
+ void HudElements::frame_timing(){
++    struct Ux581FtGuard {
++        bool g_pad = false;
++        Ux581FtGuard(bool on) : g_pad(on) {
++            if (g_pad) {
++                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 2.0f));
++                ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(0.0f, 4.0f));
++            }
++        }
++        ~Ux581FtGuard() {
++            if (g_pad) {
++                ImPlot::PopStyleVar();
++                ImGui::PopStyleVar();
++            }
++        }
++    };
++    bool ux581_ft_on = (ux581_col5_right_x > 100.0f && HUDElements.params && HUDElements.params->table_columns == 6 && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal]);
++    Ux581FtGuard ux581_ft_guard(ux581_ft_on);
++    float ux581_ft_target_w = 0.0f;
++
+     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_frame_timing]){
+         ImguiNextColumnFirstItem();
++    if (ux581_ft_on) ux581_ft_target_w = std::max(50.0f, ux581_col5_right_x - ImGui::GetCursorPosX());
+         ImGui::PushFont(HUDElements.sw_stats->font_small);
+         if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
+             ImGui::Dummy(ImVec2(0.0f, real_font_size.y));
+             HUDElements.TextColored(HUDElements.colors.engine, "%s", "Frametime");
+             ImGui::TableSetColumnIndex(ImGui::TableGetColumnCount() - 1);
+             ImGui::Dummy(ImVec2(0.0f, real_font_size.y));
+-            right_aligned_text(HUDElements.colors.text, ImGui::GetContentRegionAvail().x, "min: %.1fms, max: %.1fms", min_frametime, max_frametime);
++            right_aligned_text(HUDElements.colors.text,(ux581_ft_on ? std::max(20.0f, ux581_col5_right_x - ImGui::GetCursorPosX()) : (ImGui::GetContentRegionAvail().x)), "min: %.1fms, max: %.1fms", min_frametime, max_frametime);
+             ImGui::Dummy(ImVec2(0.0f, real_font_size.y / 2));
+             ImguiNextColumnFirstItem();
++    if (ux581_ft_on) ux581_ft_target_w = std::max(50.0f, ux581_col5_right_x - ImGui::GetCursorPosX());
+         }
+         char hash[40];
+         snprintf(hash, sizeof(hash), "##%s", overlay_param_names[OVERLAY_PARAM_ENABLED_frame_timing]);
+@@ -1007,27 +1059,27 @@
+             height = 125;
+         }
+ 
+-        if (ImGui::BeginChild("my_child_window", ImVec2(width, height), false, ImGuiWindowFlags_NoDecoration)) {
++        if (ImGui::BeginChild("my_child_window", ImVec2((ux581_ft_on && ux581_ft_target_w > 50.0f ? ux581_ft_target_w : (width)), height), false, ImGuiWindowFlags_NoDecoration)) {
+             if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_histogram]){
+                 ImGui::PlotHistogram(hash, get_time_stat, HUDElements.sw_stats,
+                                     ARRAY_SIZE(HUDElements.sw_stats->frames_stats), 0,
+                                     NULL, min_time, max_time,
+-                                    ImVec2(width, height));
++                                    ImVec2((ux581_ft_on && ux581_ft_target_w > 50.0f ? ux581_ft_target_w : (width)), height));
+             } else {
+ #ifndef __linux__
+                 ImGui::PlotLines(hash, get_time_stat, HUDElements.sw_stats,
+                                 ARRAY_SIZE(HUDElements.sw_stats->frames_stats), 0,
+                                 NULL, min_time, max_time,
+-                                ImVec2(width, height));
++                                ImVec2((ux581_ft_on && ux581_ft_target_w > 50.0f ? ux581_ft_target_w : (width)), height));
+ #else
+ 
+                 if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
+                     ImGui::PlotLines(hash, get_time_stat, HUDElements.sw_stats,
+                     ARRAY_SIZE(HUDElements.sw_stats->frames_stats), 0,
+                     NULL, min_time, max_time,
+-                    ImVec2(width, height));
++                    ImVec2((ux581_ft_on && ux581_ft_target_w > 50.0f ? ux581_ft_target_w : (width)), height));
+                 } else {
+-                    if (ImPlot::BeginPlot("My Plot", ImVec2(width, height), ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
++                    if (ImPlot::BeginPlot("My Plot", ImVec2((ux581_ft_on && ux581_ft_target_w > 50.0f ? ux581_ft_target_w : (width)), height), ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
+                         ImPlotStyle& style = ImPlot::GetStyle();
+                         style.Colors[ImPlotCol_PlotBg] = ImVec4(0.92f, 0.92f, 0.95f, 0.00f);
+                         style.Colors[ImPlotCol_AxisGrid] = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
+@@ -1643,6 +1695,22 @@
+     if (!fpsmetrics)
+         return;
+ 
++    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_fps] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && HUDElements.params->table_columns == 6) {
++        for (auto& metric : fpsmetrics->copy_metrics()) {
++            ImguiNextColumnOrNewRow();
++            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.0f", metric.value);
++        }
++        ImguiNextColumnOrNewRow();
++        float cur_ms = (HUDElements.sw_stats && HUDElements.sw_stats->fps > 0.0) ? (1000.0f / static_cast<float>(HUDElements.sw_stats->fps)) : 0.0f;
++        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", cur_ms);
++        ImGui::SameLine(0, 1.0f);
++        ImGui::PushFont(HUDElements.sw_stats->font_small);
++        ux581_col5_right_x = std::max(ux581_col5_right_x, ImGui::GetCursorPosX() + ImGui::CalcTextSize("ms").x);
++        HUDElements.TextColored(HUDElements.colors.text, "ms");
++        ImGui::PopFont();
++        return;
++    }
++
+     for (auto& metric : fpsmetrics->copy_metrics()){
+         if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
+             ImGui::TableNextRow();
+diff -ruN MangoHud-clean/src/hud_elements.h MangoHud-patched/src/hud_elements.h
+--- MangoHud-clean/src/hud_elements.h	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/hud_elements.h	2026-11-30 19:05:11.950525356 +0000
+@@ -173,4 +173,6 @@
+         static std::string_view get_vulkan_present_mode_short_name(VkPresentModeKHR mode);
+ };
+ 
++extern bool ux581_hide_igpu;
++extern float ux581_col5_right_x;
+ extern HudElements HUDElements;
+diff -ruN MangoHud-clean/src/keybinds.cpp MangoHud-patched/src/keybinds.cpp
+--- MangoHud-clean/src/keybinds.cpp	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/keybinds.cpp	2026-11-30 19:05:11.955679079 +0000
+@@ -32,7 +32,7 @@
+    const auto keyPressDelay = 400ms;
+ 
+    if (elapsedF2 >= keyPressDelay &&
+-       keys_are_pressed(real_params->toggle_logging)) {
++       (keys_are_pressed(real_params->toggle_logging) || keys_are_pressed({0xFFE1UL, 0xFFBFUL}) || keys_are_pressed({0xFFE2UL, 0xFFBFUL}))) {
+       last_f2_press = now;
+       if (logger->is_active()) {
+          logger->stop_logging();
+@@ -49,26 +49,31 @@
+    }
+ 
+    if (elapsedPresetToggle >= keyPressDelay &&
+-       keys_are_pressed(real_params->toggle_preset)) {
++       (keys_are_pressed(real_params->toggle_preset) || keys_are_pressed({0xFFE1UL, 0xFFC7UL}) || keys_are_pressed({0xFFE2UL, 0xFFC7UL}))) {
+      toggle_preset_press = now;
+-     size_t size = real_params->preset.size();
+-     for (size_t i = 0; i < size; i++){
+-       if(real_params->preset[i] == current_preset) {
+-         current_preset = real_params->preset[++i%size];
+-         parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), true);
+-         break;
+-       }
+-     }
+-   }
++        if (HUDElements.params && HUDElements.params->table_columns == 6 && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
++            ux581_hide_igpu = !ux581_hide_igpu;
++        } else {
++         size_t size = real_params->preset.size();
++         for (size_t i = 0; i < size; i++){
++           if(real_params->preset[i] == current_preset) {
++             current_preset = real_params->preset[++i%size];
++             parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), true);
++             break;
++           }
++         }
++
++        }
++    }
+ 
+    if (elapsedF12 >= keyPressDelay &&
+-       keys_are_pressed(real_params->toggle_hud)) {
++       (keys_are_pressed(real_params->toggle_hud) || keys_are_pressed({0xFFE1UL, 0xFFC9UL}) || keys_are_pressed({0xFFE2UL, 0xFFC9UL}))) {
+       last_f12_press = now;
+       real_params->no_display = !real_params->no_display;
+    }
+ 
+    if (elapsedReloadCfg >= keyPressDelay &&
+-       keys_are_pressed(real_params->reload_cfg)) {
++       (keys_are_pressed(real_params->reload_cfg) || keys_are_pressed({0xFFE1UL, 0xFFC1UL}) || keys_are_pressed({0xFFE2UL, 0xFFC1UL}))) {
+       parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), false);
+       reload_cfg_press = now;
+    }
+@@ -86,13 +91,13 @@
+    }
+ 
+    if (elapsedF12 >= keyPressDelay &&
+-       keys_are_pressed(real_params->toggle_hud_position)) {
++       (keys_are_pressed(real_params->toggle_hud_position) || keys_are_pressed({0xFFE1UL, 0xFFC8UL}) || keys_are_pressed({0xFFE2UL, 0xFFC8UL}))) {
+       next_hud_position();
+       last_f12_press = now;
+    }
+ 
+    if (elapsedF12 >= keyPressDelay &&
+-       keys_are_pressed(real_params->reset_fps_metrics)) {
++       (keys_are_pressed(real_params->reset_fps_metrics) || keys_are_pressed({0xFFE1UL, 0xFFC6UL}) || keys_are_pressed({0xFFE2UL, 0xFFC6UL}))) {
+       last_f12_press = now;
+       if (fpsmetrics)
+          fpsmetrics->reset_metrics();
+diff -ruN MangoHud-clean/src/overlay.cpp MangoHud-patched/src/overlay.cpp
+--- MangoHud-clean/src/overlay.cpp	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/overlay.cpp	2026-11-30 19:05:11.953851461 +0000
+@@ -269,7 +269,8 @@
+       if (HUDElements.net) HUDElements.net->update();
+ #endif
+ 
+-      sw_stats.fps = 1000000000.0 * sw_stats.n_frames_since_update / elapsed;
++      if (sw_stats.n_frames_since_update > 0)
++         sw_stats.fps = 1000000000.0 * sw_stats.n_frames_since_update / elapsed;
+ 
+       if (real_params->enabled[OVERLAY_PARAM_ENABLED_time]) {
+          std::time_t t = std::time(nullptr);
+@@ -337,7 +338,10 @@
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8,-3));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, params.alpha);
+    if (!params.enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
+-      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5,5));
++      if (!params.enabled[OVERLAY_PARAM_ENABLED_horizontal] && params.table_columns == 6)
++         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12,6));
++      else
++         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5,5));
+    }
+    else {
+       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
+@@ -673,22 +677,26 @@
+       HUDElements.params = real_params;
+ 
+    HUDElements.is_vulkan = is_vulkan;
+-   ImGui::GetIO().FontGlobalScale = real_params->font_scale;
+-   static float ralign_width = 0, old_scale = 0;
+    auto io = ImGui::GetIO();
++   float ux581_scale = 1.0f;
++   if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && real_params->table_columns == 6 && io.DisplaySize.y > 0.0f && io.DisplaySize.y < 1800.0f)
++      ux581_scale = std::max(0.58f, io.DisplaySize.y / 2160.0f);
++   float eff_scale = real_params->font_scale * ux581_scale;
++   ImGui::GetIO().FontGlobalScale = eff_scale;
++   static float ralign_width = 0, old_scale = 0;
+    if (real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only]){
+       window_size = ImVec2((to_string(int(HUDElements.sw_stats->fps)).length() * ImGui::CalcTextSize("A").x) + 15.f, get_params()->height);
+    } else if (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
+       window_size = ImVec2(io.DisplaySize.x, real_params->height);
+    } else {
+-      window_size = ImVec2(real_params->width, real_params->height);
++      window_size = ImVec2(real_params->width * ux581_scale, real_params->height);
+    }
+    unsigned height = io.DisplaySize.y;
+    auto now = Clock::now();
+ 
+-   if (old_scale != real_params->font_scale) {
++   if (old_scale != eff_scale && (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] || real_params->table_columns != 6)) {
+       HUDElements.ralign_width = ralign_width = ImGui::CalcTextSize("A").x * 4 /* characters */;
+-      old_scale = real_params->font_scale;
++      old_scale = eff_scale;
+    }
+    ImGuiTableFlags table_flags = ImGuiTableFlags_NoClip;
+    if(real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
+@@ -696,10 +704,32 @@
+ 
+    if (!real_params->no_display && !steam_focused && get_params()->table_columns){
+       ImGui::Begin("Main", &gui_open, ImGuiWindowFlags_NoDecoration);
++      ux581_col5_right_x = 0.0f;
++      if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && real_params->table_columns == 6) {
++         HUDElements.ralign_width = ralign_width = ImGui::CalcTextSize("A").x * 4;
++         old_scale = eff_scale;
++      }
+       if (ImGui::BeginTable("hud", real_params->table_columns, table_flags )) {
++         if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && real_params->table_columns == 6) {
++            float col5_unit_w = ImGui::CalcTextSize("GB").x * 0.55f;
++            if (HUDElements.sw_stats && HUDElements.sw_stats->font_small) {
++               ImGui::PushFont(HUDElements.sw_stats->font_small);
++               col5_unit_w = std::max(ImGui::CalcTextSize("GB").x, ImGui::CalcTextSize("ms").x);
++               ImGui::PopFont();
++            }
++            float col5_w = HUDElements.ralign_width + 1.0f + col5_unit_w;
++            static constexpr float col_w[5] = {0.54f, 0.72f, 1.21f, 1.17f, 1.00f};
++            for (int c = 0; c < 5; ++c)
++               ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, col_w[c]);
++            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, col5_w);
++         }
+          HUDElements.place = 0;
+          for (auto& func : HUDElements.ordered_functions){
+-            if(!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && func.name != "exec")
++            bool inline_skip = !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && real_params->table_columns == 6 &&
++               ((func.name == "vram" && real_params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats]) ||
++                (func.name == "ram" && real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_stats]) ||
++                (func.name == "fps_metrics" && real_params->enabled[OVERLAY_PARAM_ENABLED_fps]));
++            if(!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && func.name != "exec" && !inline_skip)
+                ImGui::TableNextRow();
+             func.run();
+             HUDElements.place += 1;
+--- MangoHud-v0.8.4/src/overlay_params.cpp
++++ MangoHud-patched/src/overlay_params.cpp
+@@ -1047,6 +1047,9 @@
+    if (params->enabled[OVERLAY_PARAM_ENABLED_fps_only])
+       params->enabled[OVERLAY_PARAM_ENABLED_legacy_layout] = false;
+ 
++   for (const auto& item : params->blacklist)
++      add_blacklist(item);
++
+    if (is_blacklisted())
+       return;
+ 
+diff -ruN MangoHud-clean/src/gpu.cpp MangoHud-patched/src/gpu.cpp
+--- MangoHud-clean/src/gpu.cpp	2026-05-27 15:08:11.000000000 +0100
++++ MangoHud-patched/src/gpu.cpp	2026-12-22 05:17:48.490213072 +0000
+@@ -1,6 +1,7 @@
+ #include "gpu.h"
+ #include "file_utils.h"
+ #include "hud_elements.h"
++#include <algorithm>
+ 
+ namespace fs = ghc::filesystem;
+ 
+@@ -95,6 +96,16 @@
+         }
+     }
+ 
++    std::stable_sort(available_gpus.begin(), available_gpus.end(),
++        [](const std::shared_ptr<GPU>& a, const std::shared_ptr<GPU>& b) {
++            auto rank = [](const std::shared_ptr<GPU>& g) {
++                return (g && (g->driver == "i915" || g->driver == "xe")) ? 0 : 1;
++            };
++            int ra = rank(a), rb = rank(b);
++            if (ra != rb) return ra < rb;
++            return a && b && a->pci_dev < b->pci_dev;
++        });
++
+     if (total_active < 2)
+         return;
+ 

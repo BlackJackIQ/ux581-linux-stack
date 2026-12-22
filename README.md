@@ -19,10 +19,13 @@ Bespoke Arch Linux low-level OS stack for **ASUS ZenBook Pro Duo UX581GV** (i7-9
 
 3. **69-Package Native `-O3 -march=native` + PGO + LLVM BOLT Userspace Builder (`userspace/`):**
    - `rebuild-hot.sh`: builds 69 hot userspace packages directly in RAM `/tmp` (including **10** 2-pass GCC PGO targets — `mesa`, `gtk4`, `gjs`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `zstd`, `zlib-ng`, `pcre2` — and **4** Rust nightly `build-std` Fat-LTO PGO tools: `ripgrep`, `jaq`, `sudo-rs`, `paru`).
-   - Includes custom headless PGO training harnesses (`mesa-pgo-bench.c`, `gtk4-pgo.node`, `gfx-bench.js`) and a MangoHud overlay/early-blacklist patch (`patches/ux581-mangohud-capsule.patch`).
+   - Includes custom headless PGO training harnesses (`mesa-pgo-bench.c`, `gtk4-pgo.node`, `gfx-bench.js`).
    - Curated `LLVM BOLT` (`-fno-reorder-blocks-and-partition -Wl,--emit-relocs -Wl,-z,nopack-relative-relocs`, strictly excluding core boot `.so` libraries and `--icf=all`).
 
-4. **Hardware & System Tuning Configs (`etc-configs/`):**
+4. **Deterministic Optimus MangoHud Patch & Capsule Configs (`mangohud/`):**
+   - `mangohud/ux581-capsule.patch` (mirrored in `userspace/patches/ux581-mangohud-capsule.patch`): adds deterministic `std::stable_sort` in `src/gpu.cpp` (`i915`/`xe` -> idx `0`, discrete -> idx `1`, tie-broken by `pci_dev`) plus `i915` RC6/RAPL/fdinfo readout so `GPU` and `iGPU` rows never swap across boots, paired with identical `MangoHud.conf` and `mangoapp.conf` (`gpu_list=1,0`, `gpu_text=GPU,iGPU`).
+
+5. **Hardware & System Tuning Configs (`etc-configs/`):**
    - NVIDIA Open 620 power/UVM stability (`NVreg_InitializeSystemMemoryAllocations=1`), Linux 7.3+ `zram0` udev ordering (`queue/iostats=0` before `queue/read_ahead_kb=0`), 1000 Hz USB mouse autosuspend lock, RAPL udev rules, `sysctl` network/VM tuning, and Pacman drift/native-watch hooks.
 
 ## Hardware Warning

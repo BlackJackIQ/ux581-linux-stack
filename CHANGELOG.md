@@ -3,6 +3,14 @@
 All notable changes to `ux581-linux-stack` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [7.4.0-4] - 2026-12-22
+
+### Fixed
+- Added deterministic `std::stable_sort` GPU ordering (`i915`/`xe` -> idx `0`, discrete -> idx `1`, tie-broken by `pci_dev`) to `ux581-mangohud-capsule.patch` (`src/gpu.cpp`) so Optimus `GPU`/`iGPU` rows no longer swap across boots or `mangohud 0.8.4-1.10` rebuilds.
+
+### Added
+- Published `mangohud/` containing `ux581-capsule.patch`, sanitized `MangoHud.conf` / `mangoapp.conf` (`gpu_list=1,0`, `gpu_text=GPU,iGPU`), and `mangohud/README.md`.
+
 ## [7.4.0-3] - 2026-12-21
 
 ### Changed
