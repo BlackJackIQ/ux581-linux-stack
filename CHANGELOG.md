@@ -3,6 +3,13 @@
 All notable changes to `ux581-linux-stack` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - 2026-12-23
+
+### Added
+- `build-ux581gv-kernel.sh`: fetches the matching `nvidia-utils` before the long build and installs it in the same transaction as the kernel module.
+- One build at a time: kernel and hot-package scripts share a lock.
+- `kernel.core_sort_vma=1`: truncated dumps of large programs keep their stacks.
+
 ## [7.4.0-4] - 2026-12-22
 
 ### Fixed

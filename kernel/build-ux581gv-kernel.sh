@@ -14,6 +14,12 @@
 set -euo pipefail
 unset LD_PRELOAD
 
+# One build at a time (hot packages / kernel / BOLT / bolt-restore): same lock as ux581-optimize.
+# flock -o closes the lock fd for the script, so gpg-agent and other daemons cannot keep it held.
+if [[ -z "${UX581_BUILD_LOCK_HELD:-}" ]]; then
+  exec env UX581_BUILD_LOCK_HELD=1 flock --verbose -o -w 60 -E 75 "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ux581-build.lock" "$BASH" "$0" "$@"
+fi
+
 ROOT="$HOME/src/linux-ux581"
 KDIR="$ROOT/ux581-kernel"
 MODDB="$ROOT/ux581-modprobed.db"
@@ -444,6 +450,9 @@ else
   echo "ux581-kernel: /tmp has only ${TMP_AVAIL_G}G free (<${MIN_TMP_G}G); falling back to NVMe $BUILDDIR" >&2
 fi
 cleanup_kernel_build() {
+  if [[ -n "${NV_CACHE:-}" ]]; then
+    sudo rm -rf "$NV_CACHE"
+  fi
   if [[ "${BUILDDIR:-}" == "$KDIR/makepkg-build" ]]; then
     rm -rf "$KDIR/makepkg-build"
   elif [[ "${BUILDDIR:-}" == "/tmp/ux581-makepkg" ]]; then
@@ -478,6 +487,46 @@ while IFS= read -r _fpr; do
       || echo "WARNING: failed to import PGP key $_fpr" >&2
   fi
 done < <(bash -c 'source ./PKGBUILD 2>/dev/null; printf "%s\n" "${validpgpkeys[@]}"')
+
+# linux-ux581gv-nvidia-open and lib32-nvidia-utils both pin nvidia-utils=VER, so a new driver can only be
+# installed in ONE transaction with them. Fetch the matching userspace now: fail before the long build, not after.
+NV_USERSPACE=()
+NV_CACHE=""
+prefetch_nvidia_userspace() {
+  local need have repo db rc=0 p f
+  local pkgs=()
+  need="$(bash -c 'source ./PKGBUILD 2>/dev/null; echo "${_nv_ver:-}"')"
+  have="$(pacman -Q nvidia-utils 2>/dev/null | awk '{sub(/^[0-9]+:/, "", $2); sub(/-[^-]*$/, "", $2); print $2}')" || have=""
+  if [[ -z "$need" || -z "$have" || "$need" == "$have" ]]; then
+    return 0
+  fi
+  echo "ux581-kernel: PKGBUILD needs nvidia-utils $need (installed: $have), fetching the matching userspace..."
+  checkupdates >/dev/null || rc=$?
+  if (( rc != 0 && rc != 2 )); then
+    echo "ERROR: checkupdates failed (rc=$rc), cannot verify the nvidia-utils version" >&2
+    return 1
+  fi
+  db="${CHECKUPDATES_DB:-${TMPDIR:-/tmp}/checkup-db-${UID}}"
+  repo="$(LC_ALL=C pacman --dbpath "$db" -Si nvidia-utils 2>/dev/null | awk '/^Version[[:space:]]*:/ && !v {v=$3; sub(/^[0-9]+:/, "", v); sub(/-[^-]*$/, "", v)} END {print v}')"
+  if [[ "$repo" != "$need" ]]; then
+    echo "ERROR: kernel PKGBUILD needs nvidia-utils $need, but repos offer '${repo:-none}'; the built module could not be installed" >&2
+    return 1
+  fi
+  for p in nvidia-utils lib32-nvidia-utils; do
+    if pacman -Qq "$p" &>/dev/null; then pkgs+=("$p"); fi
+  done
+  NV_CACHE="$(mktemp -d /tmp/ux581-nv-cache.XXXXXX)"
+  chmod 755 "$NV_CACHE"
+  sudo pacman -Swdd --noconfirm --dbpath "$db" --cachedir "$NV_CACHE" --logfile /dev/null "${pkgs[@]}" || return 1
+  for p in "${pkgs[@]}"; do
+    f="$(compgen -G "$NV_CACHE/$p-$need-*.pkg.tar.zst" | awk 'NR==1')"
+    [[ -f "$f" ]] || { echo "ERROR: $p $need was not downloaded to $NV_CACHE" >&2; return 1; }
+    NV_USERSPACE+=("$f")
+  done
+}
+if [[ "$CONFIG_ONLY" == "no" ]]; then
+  prefetch_nvidia_userspace
+fi
 updpkgsums
 # Stage 1: extract + prepare() only, then verify that every scripts/config request really landed in .config
 ionice -c 2 -n 6 nice -n 10 makepkg -o -s --noconfirm --cleanbuild
@@ -584,7 +633,7 @@ if ! mountpoint -q /boot; then
   sudo systemctl restart ux581-boot-late.service
   mountpoint -q /boot || { echo "ERROR: /boot still not mounted — refusing to install kernel!" >&2; exit 1; }
 fi
-sudo pacman -U --noconfirm "${PKGS_TO_INST[@]}"
+sudo pacman -U --noconfirm "${PKGS_TO_INST[@]}" "${NV_USERSPACE[@]}"
 if [[ "$BUILD_DBG" == "no" ]] && pacman -Qq linux-ux581gv-dbg &>/dev/null; then
   sudo pacman -Rns --noconfirm linux-ux581gv-dbg
 fi
@@ -600,6 +649,8 @@ if [[ "$ENABLE_RUST" == "yes" && -f "$HOME/src/ux581-ec-rs/Makefile" ]]; then
       sudo depmod -a "$KREL"
     )
   fi
+elif [[ "$ENABLE_RUST" == "yes" ]]; then
+  echo "WARNING: $HOME/src/ux581-ec-rs/Makefile not found: ux581_ec_rs.ko is NOT built for ${KVER}, modules-load will fail" >&2
 fi
 rm -f "$PKGDEST"/linux-ux581gv-*.pkg.tar.zst linux-ux581gv-*.pkg.tar.zst
 

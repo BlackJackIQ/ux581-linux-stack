@@ -4,6 +4,12 @@
 # Usage: ./rebuild-hot.sh [pkg1 pkg2 ...]   (defaults: pixman cairo glib2 lsp-plugins pipewire wireplumber mutter gnome-shell mesa lib32-mesa gamescope)
 set -euo pipefail
 
+# One build at a time (hot packages / kernel / BOLT / bolt-restore): same lock as ux581-optimize.
+# flock -o closes the lock fd for the script, so gpg-agent and other daemons cannot keep it held.
+if [[ -z "${UX581_BUILD_LOCK_HELD:-}" ]]; then
+  exec env UX581_BUILD_LOCK_HELD=1 flock --verbose -o -w 60 -E 75 "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ux581-build.lock" "$BASH" "$0" "$@"
+fi
+
 HOT_DIR="$HOME/src/ux581-hot"
 mkdir -p "$HOT_DIR" "$HOT_DIR/_sources"
 export SRCDEST="$HOT_DIR/_sources"
