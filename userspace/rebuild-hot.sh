@@ -26,6 +26,31 @@ if [[ ${#PKGS[@]} -eq 0 ]]; then
   PKGS=(wayland egl-wayland egl-wayland2 egl-gbm egl-x11 libdecor libglvnd libva libdisplay-info libevdev gdk-pixbuf2 libxcb libx11 libxkbcommon dbus-broker zstd lz4 zlib-ng libdeflate xxhash bzip2 libffi vulkan-icd-loader sqlite pcre2 fribidi lcms2 libpng libwebp dav1d libdrm libepoxy graphene libinput fontconfig pixman cairo glib2 freetype2 harfbuzz pango gjs gtk4 libadwaita intel-media-driver alsa-lib opus libsndfile lsp-plugins pipewire wireplumber mutter gnome-shell xorg-xwayland expat libxml2 brotli libjpeg-turbo json-glib vte3 mesa lib32-mesa gamescope mangohud lib32-mangohud ripgrep jaq sudo-rs paru)
 fi
 
+# Upstream moved a git source: makepkg refuses a cached clone whose origin differs from the PKGBUILD, so repoint it
+retarget_git_sources() {
+  local entry url name cur
+  while IFS= read -r entry; do
+    url="${entry#*::}"
+    [[ "$url" == git+* || "$url" == git://* ]] || continue
+    url="${url#git+}"
+    url="${url%%#*}"
+    url="${url%%\?*}"
+    if [[ "$entry" == *::* ]]; then
+      name="${entry%%::*}"
+    else
+      name="${url%/}"
+      name="${name##*/}"
+      name="${name%%.git*}"
+    fi
+    [[ -d "$SRCDEST/$name" ]] || continue
+    cur="$(git -C "$SRCDEST/$name" config --get remote.origin.url || true)"
+    if [[ -n "$cur" && "${cur%%.git}" != "${url%%.git}" ]]; then
+      echo "[$1] source $name moved: $cur -> $url"
+      git -C "$SRCDEST/$name" remote set-url origin "$url"
+    fi
+  done < <(bash -c 'source PKGBUILD; printf "%s\n" "${source[@]}" "${source_x86_64[@]}"')
+}
+
 build_one() {
   local repo="$1"
   local dir="$HOT_DIR/$repo"
@@ -926,6 +951,7 @@ if not repo.startswith("lib32-") and repo not in ("ripgrep", "jaq", "sudo-rs", "
 p.write_text(s)
 PY
 
+  retarget_git_sources "$repo" || return 1
   echo "[$repo] Building ${fullver} for installed subpackages: ${inst_pkgs[*]}"
   local pkgdest="/tmp/ux581-pkgdest"
   mkdir -p "$pkgdest"
