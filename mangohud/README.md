@@ -13,6 +13,6 @@ On Linux Optimus systems, DRM/PCI probe order between `i915`/`xe` and `nvidia` i
 
 ## Configs
 
-Both `MangoHud.conf` and `mangoapp.conf` share identical ordering (`gpu_list=1,0`, `gpu_text=GPU,iGPU`), `Shift_L+F4` hot-reload, and process blacklists for embedded WebView/Python launchers.
+Both `MangoHud.conf` and `mangoapp.conf` share identical ordering (`gpu_list=0,1`, `gpu_text=iGPU,GPU`: the integrated GPU is the first row), `Shift_L+F4` hot-reload, and process blacklists for embedded WebView/Python launchers.
 
 Replace `font_file=/home/ux581/.config/MangoHud/UbuntuMono-B.ttf` with your own monospace font path if deploying on another host.

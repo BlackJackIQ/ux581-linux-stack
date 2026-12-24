@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - One build at a time: kernel and hot-package scripts share a lock.
 - `kernel.core_sort_vma=1`: truncated dumps of large programs keep their stacks.
 
+### Changed
+- MangoHud capsule: the iGPU row is above the GPU row (`gpu_list=0,1`, `gpu_text=iGPU,GPU`).
+
 ### Fixed
 - `rebuild-hot.sh`: when a package moves one of its git sources to another address, the cached clone is repointed instead of failing the build (seen with `libliftoff` in `gamescope` 3.17.4).
 
