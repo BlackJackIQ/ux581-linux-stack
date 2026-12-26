@@ -1,8 +1,14 @@
+[![ux581-linux-stack: a Linux kernel arranged by how the laptop runs it](.github/cover.webp)](https://blackjackiq.github.io)
+
 # ux581-linux-stack
+
+This repository builds the system under the desktop of an ASUS ZenBook Pro Duo: a kernel trained on recordings of real work, a `systemd` cut from 2010 files to 838, and 69 everyday packages compiled for this one processor. Start here if you want to see how far a single laptop can be tuned.
 
 [![CI](https://github.com/BlackJackIQ/ux581-linux-stack/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackJackIQ/ux581-linux-stack/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/BlackJackIQ/ux581-linux-stack)](https://github.com/BlackJackIQ/ux581-linux-stack/releases)
 [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
+
+## Technical overview
 
 Bespoke Arch Linux low-level OS stack for **ASUS ZenBook Pro Duo UX581GV** (i7-9750H, UHD 630 + RTX 2060 Mobile 80W, Samsung PM981 NVMe, Intel AX200, direct UEFI EFISTUB). See [CHANGELOG.md](CHANGELOG.md) for release history:
 
