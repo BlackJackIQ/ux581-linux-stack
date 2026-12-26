@@ -10,7 +10,7 @@ Bespoke Arch Linux low-level OS stack for **ASUS ZenBook Pro Duo UX581GV** (i7-9
    - Based on CachyOS Linux 7.4 + **BORE** scheduler, `PREEMPT_LAZY`, `HZ=300`, `NO_HZ_IDLE`, `KERNEL_LZ4`, `BBRv3`, `TEO`, `PCIEASPM_PERFORMANCE`, uncompressed modules, embedded `intel-ucode`, `Clang ThinLTO + AutoFDO + Propeller`, and optional `--rust` (`CONFIG_RUST=y` compiled cleanly on `rustc 1.103.0-nightly` / `LLVM 23.1.8` + `Clang 23.1.7 ThinLTO`).
    - Trims ~92% of unused kernel symbols (`1246 =y / 157 =m` with `CONFIG_RUST=y`, `1239 =y / 156 =m` without) with automated `.config` verification (`828` symbols, `0` mismatches via `--config-only`) and `.MTREE` `root:root` validation.
    - Includes a custom C patch for `drivers/hid/hid-input.c` adding `HID_BATTERY_QUIRK_IGNORE` for dual ELAN I2C touchscreens (`04F3:29A1`, `04F3:29B6`) — verified live in `upower` to eliminate both phantom `0%` stylus batteries.
-   - Paired with the 6-stage automated LBR training harness (`ux581-optimize`) in [`BlackJackIQ/ux581-rs`](https://github.com/BlackJackIQ/ux581-rs) covering NVMe `O_DIRECT`/ext4 `fast_commit`, BORE bursty+heavy scheduling, BBRv3+FQ TCP/UDP/AF_UNIX, UHD 630 VA-API + RTX 2060 NVENC, PipeWire DSP, and `/dev/ntsync`.
+   - Paired with the 6-stage automated LBR training harness (`ux581-optimize`) covering NVMe `O_DIRECT`/ext4 `fast_commit`, BORE bursty+heavy scheduling, BBRv3+FQ TCP/UDP/AF_UNIX, UHD 630 VA-API + RTX 2060 NVENC, PipeWire DSP, and `/dev/ntsync`.
 
 2. **Trimmed Native 2-Pass GCC PGO `systemd 262.3-3.10` (`systemd/`):**
    - Arch `core/systemd` PKGBUILD tailored for desktop UX581GV (`-O3 -march=native -falign-functions=32 -fno-semantic-interposition -flto=auto`, **2-pass Meson/GCC PGO** `-Db_pgo=generate` → live local dry-run profiling of PID 1 `systemd --test`, `systemctl`, `journalctl`, `udevadm`, `resolvectl`, `loginctl`, `busctl`, `systemd-analyze`, `tmpfiles`, `sysusers`, `hwdb` yielding **`754` `.gcda` profiles** → `-Db_pgo=use`, keeping `systemd-boot` EFI safely on `b_pgo=off`, `lz4` default compression, Quad9 DoT + disabled mDNS/LLMNR baked in).
@@ -34,7 +34,6 @@ This repository is engineered specifically for the **ASUS UX581GV** (Coffee Lake
 
 ## Related Repositories
 
-- [`BlackJackIQ/ux581-rs`](https://github.com/BlackJackIQ/ux581-rs) — Rust runtime (`ux581-coredump`, `ux581-early`), diagnostics, PGO+BOLT build orchestrator (`ux581-optimize`).
 - [`BlackJackIQ/ux581-ec-rs`](https://github.com/BlackJackIQ/ux581-ec-rs) — Native Rust-for-Linux 7.4 kernel driver (`/dev/ux581-ec`) replacing `acpi_call-dkms`.
 - [`BlackJackIQ/ux581-efi`](https://github.com/BlackJackIQ/ux581-efi) — Minimal 10 KB `no_std` Rust UEFI fallback bootloader (`EFI_LOAD_FILE2_PROTOCOL`).
 - [`BlackJackIQ/ux581-gnome-shell-51`](https://github.com/BlackJackIQ/ux581-gnome-shell-51) — 7 GNOME Shell 51 ESM extensions and 4-stage PipeWire LV2 speaker DSP chain.
