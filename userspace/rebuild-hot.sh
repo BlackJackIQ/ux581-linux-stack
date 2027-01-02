@@ -812,7 +812,7 @@ elif repo in ("ripgrep", "jaq", "sudo-rs", "paru"):
             .replace("__EXTRA_CARGO__", "--features pcre2")
             .replace("__TRAIN_CMD__", r'''_rg="target/x86_64-unknown-linux-gnu/release/rg"
   env -u LD_PRELOAD "$_rg" -c 'pub fn|struct |impl ' "$HOME/src/ux581-rs/crates" >/dev/null || true
-  env -u LD_PRELOAD "$_rg" -i -c 'ux581|nvidia|gnome|wayland' "$HOME/Documents/Obsidian" >/dev/null || true
+  env -u LD_PRELOAD "$_rg" -i -c 'ux581|nvidia|gnome|wayland' "$HOME/Documents" >/dev/null || true
   env -u LD_PRELOAD "$_rg" -P -c '(?:function|struct|impl|async|pub\s+fn)\s+[A-Za-z_][A-Za-z0-9_]{2,}' "$HOME/src/ux581-rs/crates" >/dev/null || true
   env -u LD_PRELOAD "$_rg" --json 'define ' /usr/include/linux >/dev/null 2>&1 || true
   env -u LD_PRELOAD "$_rg" --files "$HOME/src/ux581-rs/crates" >/dev/null || true''')

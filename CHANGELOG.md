@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `kernel.core_sort_vma=1`: truncated dumps of large programs keep their stacks.
 
 ### Changed
+- License of my own files: MIT. The files in `systemd/` that come from Arch Linux keep their licenses, see `systemd/README.md`.
+- README: plain words, a warning about running this on other hardware, and the right order of the graphics chips.
 - MangoHud capsule: the iGPU row is above the GPU row (`gpu_list=0,1`, `gpu_text=iGPU,GPU`).
 
 ### Fixed

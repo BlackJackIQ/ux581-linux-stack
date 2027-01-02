@@ -23,8 +23,8 @@ const FONTS = [
 
 const SAMPLES = [
     'UX581GV 4K OLED Wayland — freetype2 / harfbuzz / pixman PGO: fi fl ffi ffl -> != >= <= 0123456789',
-    'Склеп Культа · Обсидиановый стержень · Быстрая коричневая лиса прыгает через ленивую собаку!',
-    '검의 순례자 1–281 (완) — Pilgrim of Sword · Coffee Lake i7-9750H + UHD 630 + RTX 2060',
+    'Съешь же ещё этих мягких французских булок, да выпей чаю · Быстрая коричневая лиса прыгает через ленивую собаку!',
+    '다람쥐 헌 쳇바퀴에 타고파 0123456789 — Coffee Lake i7-9750H + UHD 630 + RTX 2060',
     'The quick brown fox jumps over the lazy dog. AV WA Ta To Yo ff fi fl 100% 60.0 FPS 16.67 ms',
 ];
 

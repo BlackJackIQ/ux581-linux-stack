@@ -40,7 +40,7 @@ bench_ms() {
   echo "$label=${best}ms"
 }
 
-B_RG=$(bench_ms rg_before rg -P -c '(?:function|struct|impl|async|pub\s+fn)\s+[A-Za-z_][A-Za-z0-9_]{2,}' "$HOME/src/ux581-rs/crates" "$HOME/Documents/Obsidian")
+B_RG=$(bench_ms rg_before rg -P -c '(?:function|struct|impl|async|pub\s+fn)\s+[A-Za-z_][A-Za-z0-9_]{2,}' "$HOME/src/ux581-rs/crates" "$HOME/Documents")
 B_JAQ=$(bench_ms jaq_before jaq '[.[] | select(.ok) | {id, grp, s: (.val * 2)}] | group_by(.grp) | map({g: .[0].grp, n: length, sum: (map(.s) | add)})' "$BENCH_JSON")
 B_GJS=$(bench_ms gjs_before gjs "$HOT/gfx-bench.js" all 80)
 B_GTK=$(bench_ms gtk4_before env GSK_RENDERER=gl gtk4-rendernode-tool benchmark --renderer=gl --runs=15 "$HOT/gtk4-pgo.node")
@@ -99,7 +99,7 @@ fi
 
 # 4. Measure AFTER performance
 echo "=== [AFTER] Capturing post-PGO micro-benchmarks ==="
-A_RG=$(bench_ms rg_after rg -P -c '(?:function|struct|impl|async|pub\s+fn)\s+[A-Za-z_][A-Za-z0-9_]{2,}' "$HOME/src/ux581-rs/crates" "$HOME/Documents/Obsidian")
+A_RG=$(bench_ms rg_after rg -P -c '(?:function|struct|impl|async|pub\s+fn)\s+[A-Za-z_][A-Za-z0-9_]{2,}' "$HOME/src/ux581-rs/crates" "$HOME/Documents")
 A_JAQ=$(bench_ms jaq_after jaq '[.[] | select(.ok) | {id, grp, s: (.val * 2)}] | group_by(.grp) | map({g: .[0].grp, n: length, sum: (map(.s) | add)})' "$BENCH_JSON")
 A_GJS=$(bench_ms gjs_after gjs "$HOT/gfx-bench.js" all 80)
 A_GTK=$(bench_ms gtk4_after env GSK_RENDERER=gl gtk4-rendernode-tool benchmark --renderer=gl --runs=15 "$HOT/gtk4-pgo.node")
